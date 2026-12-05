@@ -1,0 +1,96 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/francyfrees/vscode-api-jump/schema/route-map.schema.json",
+  "title": "API Jump route map",
+  "description": "插件读取的路由地图契约。version 与 endpoints[].method/path/file/line 必填；globalPrefix、controllers、sse、summary、permissions、permissionMode、markers 可选。生产端可以是 ai-map、generator/ 或任何语言自己写的脚本。",
+  "type": "object",
+  "required": ["version", "endpoints"],
+  "properties": {
+    "version": {
+      "const": 1,
+      "description": "契约版本；插件按此做向后兼容。"
+    },
+    "globalPrefix": {
+      "type": "string",
+      "description": "后端全局前缀，不带首尾斜杠，如 \"api\"；没有前缀时为空串或省略。"
+    },
+    "controllers": {
+      "type": "array",
+      "description": "可选：控制器清单。",
+      "items": {
+        "type": "object",
+        "required": ["name", "file"],
+        "properties": {
+          "name": { "type": "string" },
+          "file": {
+            "type": "string",
+            "description": "相对地图所属仓库根的 POSIX 路径。"
+          },
+          "line": { "type": "integer", "minimum": 1 },
+          "basePath": { "type": "string" },
+          "permissions": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "permissionMode": {
+            "enum": ["any", "all", "none"]
+          },
+          "markers": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "endpoints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["method", "path", "file", "line"],
+        "properties": {
+          "method": {
+            "type": "string",
+            "description": "GET/POST/PUT/PATCH/DELETE 等；ALL 表示任意方法。"
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^/",
+            "description": "含全局前缀的完整路径，动态段以 : 开头，如 /api/users/:id。"
+          },
+          "sse": {
+            "type": "boolean",
+            "description": "是否为 SSE 接口；为 true 时 method 通常是 GET。"
+          },
+          "controller": { "type": "string" },
+          "file": {
+            "type": "string",
+            "description": "相对地图所属仓库根的 POSIX 路径。"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "方法声明的行号（1 开始）。"
+          },
+          "summary": {
+            "type": "string",
+            "description": "可选：接口说明，通常来自 @ApiOperation({ summary })，显示在悬停里。"
+          },
+          "permissions": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "permissionMode": {
+            "enum": ["any", "all", "none"]
+          },
+          "markers": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

@@ -1,0 +1,228 @@
+{
+  "name": "api-jump",
+  "displayName": "API Jump",
+  "description": "前端 API 路径悬停查看后端路由、Cmd+点击跳到控制器方法；Vue/React/TS 通用，地图与调用名可配置",
+  "version": "0.1.0",
+  "publisher": "francyfrees",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "api",
+    "nestjs",
+    "axios",
+    "frontend",
+    "navigation"
+  ],
+  "activationEvents": [
+    "onLanguage:typescript",
+    "onLanguage:javascript",
+    "onLanguage:vue",
+    "onLanguage:typescriptreact",
+    "onLanguage:javascriptreact"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "apiJump.refresh",
+        "title": "重新读取路由地图",
+        "category": "API Jump"
+      },
+      {
+        "command": "apiJump.generateMap",
+        "title": "生成路由地图",
+        "category": "API Jump"
+      }
+    ],
+    "configuration": {
+      "title": "API Jump",
+      "properties": {
+        "apiJump.mapFile": {
+          "type": "string",
+          "default": "docs/ai/project-map.json",
+          "markdownDescription": "路由地图 JSON 的位置：相对工作区根目录，也可以写绝对路径。地图由项目自己的脚本生成（例如 `npm run api-map`；普通 NestJS 项目可用仓库里的 `generator/`）。扩展不会自动生成；配置 `apiJump.generateCommand` 后，可在点击状态栏或命令时运行。"
+        },
+        "apiJump.apiPrefix": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "后端接口的全局前缀。留空时用地图里的 `globalPrefix` 自动得到 `/api`；显式填写（如 `/api`）时以它为准。前端路径已经带这个前缀时不会重复拼接。"
+        },
+        "apiJump.generateCommand": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "点击状态栏的“API Jump: 地图过期”或执行命令 `API Jump: 生成路由地图` 时，在工作区根目录的可见终端里运行的命令，例如 `npm run api-map`。留空则只提示、不执行；不会自动触发。"
+        },
+        "apiJump.staleGlobs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "额外监听的文件，相对工作区根目录的 glob。地图里 `controllers[].file` / `endpoints[].file` 列出的文件会自动监听（与语言、框架无关）；这里只放地图没覆盖、但会影响它的源码，例如全局前缀、共享权限常量。只比较文件修改时间，不解析源码、不自动生成。"
+        },
+        "apiJump.include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "**/src/api/**",
+            "**/src/views/**",
+            "**/src/core/**"
+          ],
+          "markdownDescription": "只在这些文件里生效（相对工作区根目录的 glob，支持 `**`、`*`、`?`）。"
+        },
+        "apiJump.exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "**/node_modules/**",
+            "**/dist/**",
+            "**/__tests__/**",
+            "**/*.spec.ts",
+            "**/*.test.ts"
+          ],
+          "markdownDescription": "这些文件不生效，优先于 `include`。"
+        },
+        "apiJump.calls": {
+          "type": "array",
+          "default": [
+            "api.get",
+            "api.post",
+            "api.put",
+            "api.patch",
+            "api.delete",
+            "http.get",
+            "http.post",
+            "http.put",
+            "http.patch",
+            "http.delete",
+            "download",
+            "fetchBlob"
+          ],
+          "markdownDescription": "路径出现在哪些调用里。字符串等同于 `{ \"call\": \"名字\", \"arg\": 0 }`，方法从名字最后一段推导（`get`/`post`/`put`/`patch`/`delete`），推导不出时匹配任意方法。参数是对象时，读取对象顶层的 `url`（常见于 `request({ url, method })`），`method` 字段会覆盖推导出的方法。用户配置与内置默认**合并**，加一个词就能支持自己的封装（如 `\"signIn\"`）；需要精确方法或参数位置时用对象形式：`{ \"call\": \"signIn\", \"method\": \"POST\" }`、`{ \"call\": \"request\", \"arg\": 1, \"methodArg\": 0 }`。",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "call"
+                ],
+                "properties": {
+                  "call": {
+                    "type": "string",
+                    "description": "函数名，可带点号（如 `api.get`）"
+                  },
+                  "arg": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "default": 0,
+                    "description": "路径来自第几个参数（从 0 开始）"
+                  },
+                  "method": {
+                    "type": "string",
+                    "description": "HTTP 方法；省略时按函数名最后一段推导，推导不出为 ANY"
+                  },
+                  "methodArg": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "HTTP 方法来自第几个参数（如 `request(url, 'POST')` 写 1）"
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "apiJump.factories": {
+          "type": "array",
+          "default": [
+            "crudApi",
+            "treeApi"
+          ],
+          "markdownDescription": "哪些工厂函数产出一组标准端点。字符串默认展开成 CRUD 端点；`{ \"call\": \"listApi\", \"kind\": \"list\" }` 可指定展开类型。用户配置与内置默认合并。",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "call"
+                ],
+                "properties": {
+                  "call": {
+                    "type": "string",
+                    "description": "工厂函数名"
+                  },
+                  "arg": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "default": 0,
+                    "description": "base 路径来自第几个参数（从 0 开始）"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "default": "crud",
+                    "description": "展开类型：`crud` 或 `tree`"
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "apiJump.constants": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "markdownDescription": "跨文件常量的全局兜底（一般不用）；同文件顶层常量会自动收集。"
+        },
+        "apiJump.markerDescriptions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "markdownDescription": "悬停里装饰器的简要说明（对应地图的 `markers`）。键是装饰器名（不带 `@`，带参数时按括号前的名字）。扩展内置了一些常见装饰器的说明，这里只需写要覆盖或补充的项；内置文案在 `lib.js`，不在这里重复。"
+        },
+        "apiJump.maxResults": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 10,
+          "markdownDescription": "悬停最多列出的匹配接口数。"
+        }
+      }
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/francyfrees/vscode-api-jump.git"
+  },
+  "bugs": {
+    "url": "https://github.com/francyfrees/vscode-api-jump/issues"
+  },
+  "scripts": {
+    "test": "node --test test/lib.test.js",
+    "vsix": "./package.sh",
+    "install:vsix": "./build.sh"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    }
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,21 @@
+{
+  "name": "api-jump-map",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "可选的 NestJS 参考生成器：解析 TypeScript 控制器，为 API Jump 生成 JSON 路由地图",
+  "bin": {
+    "api-jump-map": "./index.mjs"
+  },
+  "scripts": {
+    "map": "node index.mjs",
+    "test": "node --test test/generator.test.mjs"
+  },
+  "dependencies": {
+    "typescript": ">=5.6 <7"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}
