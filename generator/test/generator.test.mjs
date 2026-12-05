@@ -163,6 +163,90 @@ test("输出稳定且符合 schema", () => {
   }
 });
 
+test("默认收集自定义装饰器，按导入来源跳过框架装饰器", () => {
+  const root = mkdtempSync(join(tmpdir(), "api-jump-markers-"));
+  try {
+    const put = (rel, body) => {
+      mkdirSync(dirname(join(root, rel)), { recursive: true });
+      writeFileSync(join(root, rel), body);
+    };
+    put(
+      "src/orders/orders.controller.ts",
+      [
+        "import { Controller, Get, Post, UseGuards as Guards } from '@nestjs/common'",
+        "import { ApiOperation, ApiTags } from '@nestjs/swagger'",
+        "import * as swagger from '@nestjs/swagger'",
+        "import { AuditLog } from './audit.decorator'",
+        "const ROLE = 'finance'",
+        "@Controller('orders')",
+        "@ApiTags('orders')",
+        "@swagger.ApiBearerAuth()",
+        "@AuditLog('orders')",
+        "export class OrdersController {",
+        "  @Get(':id')",
+        "  @RequireRole(ROLE)",
+        "  find() {}",
+        "",
+        "  @ApiOperation({ summary: '创建订单' })",
+        "  @Guards(RolesGuard)",
+        "  @Post()",
+        "  @Idempotent()",
+        "  @RateLimit(10, 60_000)",
+        "  @RequireRole('admin')",
+        "  @OAuthScope(orders.write)",
+        "  create() {}",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const defaults = generate({ root });
+    assert.deepEqual(find(defaults, "GET", "/orders/:id").markers, [
+      "AuditLog(orders)",
+      "RequireRole(finance)",
+    ]);
+    assert.deepEqual(find(defaults, "POST", "/orders").markers, [
+      "AuditLog(orders)",
+      "Idempotent",
+      "RateLimit(10, 60_000)",
+      "RequireRole(admin)",
+      "OAuthScope(orders.write)",
+    ]);
+    assert.equal(find(defaults, "POST", "/orders").summary, "创建订单");
+
+    const only = generate({ root, markers: ["AuditLog"] });
+    assert.deepEqual(find(only, "GET", "/orders/:id").markers, [
+      "AuditLog(orders)",
+    ]);
+    assert.deepEqual(find(only, "POST", "/orders").markers, [
+      "AuditLog(orders)",
+    ]);
+
+    const cli = join(here, "../index.mjs");
+    const result = spawnSync(
+      process.execPath,
+      [
+        cli,
+        "--root",
+        root,
+        "--out",
+        "out/map.json",
+        "--markers",
+        "AuditLog",
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const fromCli = JSON.parse(
+      readFileSync(join(root, "out/map.json"), "utf8"),
+    );
+    assert.deepEqual(find(fromCli, "GET", "/orders/:id").markers, [
+      "AuditLog(orders)",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("--prefix 覆盖自动解析的前缀", () => {
   const root = fixture();
   try {

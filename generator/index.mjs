@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 可选的 NestJS 参考生成器：静态解析 TypeScript/JavaScript 控制器，输出 API Jump 的 JSON 路由地图。
 // 不进插件包，也不与任何模板的 ai-map 共享代码；两者都只是同一份 JSON 契约的生产端。
-// 用法：node generator/index.mjs [--root <dir>] [--out <file>] [--include <glob>] [--prefix <path>]
+// 用法：node generator/index.mjs [--root <dir>] [--out <file>] [--include <glob>] [--prefix <path>] [--markers <names>]
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, posix, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -22,6 +22,13 @@ const ROUTE_DECORATORS = {
   Options: "OPTIONS",
   Sse: "GET",
 };
+/** 兜底跳过：即使没有 import，路由装饰器与控制器本身也不当作标记。 */
+const SKIP_DECORATORS = new Set([
+  "Controller",
+  "ApiOperation",
+  ...Object.keys(ROUTE_DECORATORS),
+]);
+const FRAMEWORK_MODULES = /^@nestjs\/(common|swagger)$/;
 const METHOD_ORDER = [
   "GET",
   "POST",
@@ -145,6 +152,9 @@ function fileResolver(source) {
       return resolve(node.expression, depth + 1);
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
       return node.text;
+    if (ts.isNumericLiteral(node)) return Number(node.text.replace(/_/g, ""));
+    if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
+    if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
     if (ts.isArrayLiteralExpression(node)) {
       const values = node.elements.map((element) =>
         resolve(element, depth + 1),
@@ -154,6 +164,35 @@ function fileResolver(source) {
     return undefined;
   };
   return resolve;
+}
+
+/**
+ * 从 `@nestjs/common`、`@nestjs/swagger` 导入的装饰器名（含别名与命名空间导入）。
+ * 装饰器来自这两个包时是框架能力，不写进 `markers`；项目自己的装饰器不受名字影响。
+ */
+function frameworkDecorators(source) {
+  const named = new Set();
+  const namespaces = new Set();
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement)) continue;
+    const module = statement.moduleSpecifier;
+    if (!ts.isStringLiteral(module) || !FRAMEWORK_MODULES.test(module.text))
+      continue;
+    const bindings = statement.importClause?.namedBindings;
+    if (!bindings) continue;
+    if (ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text);
+    else if (ts.isNamedImports(bindings))
+      for (const element of bindings.elements)
+        named.add(element.name.text);
+  }
+  return { named, namespaces };
+}
+
+function isFrameworkDecorator(name, framework) {
+  if (SKIP_DECORATORS.has(name) || framework.named.has(name)) return true;
+  for (const namespace of framework.namespaces)
+    if (name.startsWith(`${namespace}.`)) return true;
+  return false;
 }
 
 /** `@ApiOperation({ summary })` 的说明文字；没有时返回空串。 */
@@ -171,6 +210,36 @@ function operationSummary(member, resolve) {
       : "";
   }
   return "";
+}
+
+/**
+ * 装饰器参数的显示文本：能静态求值时用值，否则保留源码文本。
+ * `@RequireRole(ROLE)` 若 ROLE 是同文件常量则显示其值；`Role.ADMIN` 这类表达式原样保留。
+ */
+function markerArgText(node, resolve) {
+  const value = resolve(node);
+  if (typeof value === "string") return value;
+  if (typeof value === "number")
+    return ts.isNumericLiteral(node) ? node.getText() : String(value);
+  if (typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) return value.join(", ");
+  return node.getText().replace(/\s+/g, " ");
+}
+
+/**
+ * 收集类或方法上的装饰器，按源码顺序输出，参数能求出时附在括号里。
+ * 默认收集全部自定义装饰器；传入 `only` 时只保留名单内的名字。
+ */
+function markersOf(node, resolve, only, framework) {
+  const found = [];
+  for (const deco of decoratorsOf(node)) {
+    const { name, args } = decoratorInfo(deco);
+    if (isFrameworkDecorator(name, framework)) continue;
+    if (only && !only.has(name)) continue;
+    const texts = args.map((arg) => markerArgText(arg, resolve));
+    found.push(texts.length ? `${name}(${texts.join(", ")})` : name);
+  }
+  return found;
 }
 
 function objectPath(node, resolve) {
@@ -279,6 +348,13 @@ const stripSlashes = (value) => String(value ?? "").replace(/^\/+|\/+$/g, "");
 export function generate(options = {}) {
   const root = resolve(options.root ?? process.cwd());
   const include = options.include || DEFAULT_INCLUDE;
+  const onlyMarkers = Array.isArray(options.markers)
+    ? new Set(
+        options.markers
+          .map((name) => String(name).trim())
+          .filter(Boolean),
+      )
+    : undefined;
   const detected = readGlobalPrefix(root);
   const prefix =
     options.prefix !== undefined
@@ -302,6 +378,7 @@ export function generate(options = {}) {
       continue;
     }
     const resolve = fileResolver(source);
+    const framework = frameworkDecorators(source);
     for (const statement of source.statements) {
       if (!ts.isClassDeclaration(statement) || !statement.name) continue;
       const controller = findDecorator(statement, "Controller");
@@ -316,6 +393,12 @@ export function generate(options = {}) {
         line: classLine,
         basePath,
       });
+      const classMarkers = markersOf(
+        statement,
+        resolve,
+        onlyMarkers,
+        framework,
+      );
       for (const member of statement.members) {
         if (!ts.isMethodDeclaration(member)) continue;
         const route = decoratorsOf(member)
@@ -328,6 +411,12 @@ export function generate(options = {}) {
           source.getLineAndCharacterOfPosition(member.name.getStart(source))
             .line + 1;
         const summary = operationSummary(member, resolve);
+        const markers = [
+          ...new Set([
+            ...classMarkers,
+            ...markersOf(member, resolve, onlyMarkers, framework),
+          ]),
+        ];
         for (const methodPath of paths) {
           const local = joinPath(basePath, methodPath).slice(1);
           const path = exclude.has(local)
@@ -341,6 +430,7 @@ export function generate(options = {}) {
             file: rel,
             line,
             ...(summary ? { summary } : {}),
+            ...(markers.length ? { markers } : {}),
           });
         }
       }
@@ -371,13 +461,21 @@ function main() {
       out: { type: "string" },
       include: { type: "string" },
       prefix: { type: "string" },
+      markers: { type: "string" },
     },
   });
   const root = resolve(values.root ?? process.cwd());
+  const markers = values.markers
+    ? values.markers
+        .split(",")
+        .map((name) => name.trim())
+        .filter(Boolean)
+    : undefined;
   const map = generate({
     root,
     include: values.include,
     prefix: values.prefix,
+    markers,
   });
   const detected = readGlobalPrefix(root);
   if (detected.count > 1)

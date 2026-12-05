@@ -143,21 +143,25 @@ return request({
 
 ### 🏷️ 装饰器
 
-悬停显示地图里的 `markers`，内置常见说明，可按名字覆盖或补充：
+悬停显示地图里的 `markers`，名称由生产端决定。参考生成器推荐用 `--markers` 显式声明业务装饰器；不传则收集所有自定义装饰器。下面这些扩展内置了说明，其他名字只显示 `@Name`，可在设置里覆盖或补充。建议写在 `.vscode/settings.json`，团队成员共享；键不带 `@`，带参数时只写括号前的名字。
 
-| 装饰器         | 说明                                               |
-| -------------- | -------------------------------------------------- |
-| `@Public`      | 无需登录                                           |
-| `@RequireRole` | 需具备指定角色                                     |
-| `@OAuthScope`  | 需具备对应 OAuth scope                             |
-| `@Idempotent`  | 防重复提交：短时间内相同请求返回 429               |
-| `@RateLimit`   | 限流：窗口（毫秒）内最多调用指定次数，超出返回 429 |
-| `@Sensitive`   | 操作日志脱敏字段                                   |
+| 装饰器            | 说明                                               |
+| ----------------- | -------------------------------------------------- |
+| `@Public`         | 无需登录                                           |
+| `@PlatformOnly`   | 仅平台级操作                                       |
+| `@HomeTenant`     | 固定在调用者本人的租户内                           |
+| `@RequireFeature` | 需开启对应功能开关                                 |
+| `@Idempotent`     | 防重复提交：短时间内相同请求返回 429               |
+| `@RequireRole`    | 需具备指定角色                                     |
+| `@OAuthScope`     | 需具备对应 OAuth scope                             |
+| `@RateLimit`      | 限流：窗口（毫秒）内最多调用指定次数，超出返回 429 |
+| `@Sensitive`      | 操作日志脱敏字段                                   |
 
 ```json
 {
   "apiJump.markerDescriptions": {
-    "Audit": "会写入操作日志"
+    "AuditLog": "会写入操作日志",
+    "Sensitive": "操作日志里隐藏该字段"
   }
 }
 ```
@@ -276,13 +280,15 @@ JSON 结构（完整定义见 `schema/route-map.schema.json`）：
 `generator/` 是普通 NestJS 项目的生产端，Node + TypeScript，**不进插件包**：
 
 ```bash
-node generator/index.mjs --root . --out docs/ai/project-map.json
+node generator/index.mjs --root . --out docs/ai/project-map.json \
+  --markers AuditLog,RequireRole,RateLimit
 ```
 
-它解析 `@Controller` 与 `@Get/@Post/@Put/@Patch/@Delete/@All/@Head/@Options/@Sse`，支持多路径、空路径、`setGlobalPrefix`，跳过测试与 `node_modules`。详见 [generator/README.md](generator/README.md)。
+它解析 `@Controller` 与 `@Get/@Post/@Put/@Patch/@Delete/@All/@Head/@Options/@Sse`，支持多路径、空路径、`setGlobalPrefix`，跳过测试与 `node_modules`。**推荐用 `--markers` 显式声明业务装饰器**；不传时会收集所有自定义装饰器（`@nestjs/common` / `@nestjs/swagger` 导入的框架装饰器自动跳过）。详见 [generator/README.md](generator/README.md)。
 
 ## ⚠️ 注意事项
 
+- 参考生成器推荐用 `--markers` 显式声明业务装饰器；不传时其他包的装饰器也会进来。
 - 常量只读**同文件顶层**；跨文件 `import` 不自动解析。
 - 对象参数只读顶层 `url`；`request(opts)`、spread、嵌套 `url`、包装函数调用点不支持。
 - 后端可选段 `:id?`、通配符按普通动态段处理；路径大小写敏感。
